@@ -148,15 +148,15 @@ def wallpaper(mode, path=""):
 
 
 def pick_wallpaper():
-    result = subprocess.run(["zenity", "--file-selection", "--title=Choose a wallpaper",
-                             f"--filename={wallpaper_folder()}/",
-                             "--file-filter=Images | *.png *.jpg *.jpeg *.webp *.bmp *.gif *.svg *.PNG *.JPG *.JPEG",
-                             "--file-filter=All files | *"], capture_output=True, text=True)
-    if result.returncode == 1:
+    # Qt file dialog instead of zenity (not installed on this system).
+    from PyQt6.QtWidgets import QApplication, QFileDialog
+    app = QApplication.instance() or QApplication(["pond-wallpaper-picker"])
+    path, _ = QFileDialog.getOpenFileName(
+        None, "Choose a wallpaper", str(wallpaper_folder()),
+        "Images (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.svg *.PNG *.JPG *.JPEG);;All files (*)")
+    if not path:
         return {"cancelled": True}
-    if result.returncode:
-        raise RuntimeError(result.stderr.strip() or "Could not open the image picker")
-    return wallpaper("custom", result.stdout.rstrip("\n"))
+    return wallpaper("custom", path)
 
 
 def main():
