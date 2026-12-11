@@ -1,7 +1,7 @@
 .pragma library
 
 var DEFAULTS = Object.freeze({
-    brightness: 0.65,
+    brightness: 0.78,  // Hyprland port: Pond default 0.65 looked too dark here
     saturation: 0.70,
     warmth: 0.012,
     horizon: 0.84,
