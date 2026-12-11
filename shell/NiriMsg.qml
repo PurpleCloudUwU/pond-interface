@@ -81,7 +81,7 @@ Singleton {
   function openLauncher(workspaceId) {
     const workspace = workspaces.find(workspace => workspace.id === workspaceId);
     if (!workspace) return;
-    const open = () => Quickshell.execDetached([_bin + "pond-launcher"]);
+    const open = () => Quickshell.execDetached([_bin + "pond-launcher", "open"]);
     if (workspace.isFocused) open();
     else _dispatch(_focusWorkspaceCalls(workspaceId), success => { if (success) open(); });
   }
@@ -270,7 +270,7 @@ Singleton {
     const occupied = focused && Object.values(wins).some(w => w.workspaceId === focusedId);
     if (_lastFocusedWorkspace && focusedId !== _lastFocusedWorkspace && focused && !occupied && !dragOrigin) {
       _workspaceLauncherOpen = true;
-      Quickshell.execDetached([_bin + "pond-launcher"]);
+      Quickshell.execDetached([_bin + "pond-launcher", "open"]);
     } else if (_workspaceLauncherOpen && occupied) {
       _workspaceLauncherOpen = false;
       Quickshell.execDetached([_bin + "pond-launcher", "close"]);

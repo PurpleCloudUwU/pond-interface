@@ -1,8 +1,13 @@
 #!/bin/sh
-# Pond's launcher on Hyprland: fuzzel. "pond-launcher close" dismisses it.
-if [ "$1" = close ]; then
-    pkill -x fuzzel
-    exit 0
+# Pond's launcher: Vicinae (as on Pond), fuzzel as fallback.
+#   pond-launcher [toggle|open|close]
+action="${1:-toggle}"
+if command -v vicinae >/dev/null; then
+    exec vicinae "$action"
 fi
-pkill -x fuzzel && exit 0
+case "$action" in
+    close)  pkill -x fuzzel; exit 0 ;;
+    toggle) pkill -x fuzzel && exit 0 ;;
+    open)   pgrep -x fuzzel >/dev/null && exit 0 ;;
+esac
 exec fuzzel

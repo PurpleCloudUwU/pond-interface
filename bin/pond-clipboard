@@ -1,4 +1,7 @@
 #!/bin/sh
-# Clipboard history via cliphist, picked with fuzzel.
+# Clipboard history: Vicinae's (as on Pond), cliphist + fuzzel as fallback.
+if command -v vicinae >/dev/null; then
+    exec vicinae "vicinae://launch/clipboard/history?toggle=true"
+fi
 pkill -x fuzzel && exit 0
 cliphist list | fuzzel --dmenu --prompt "Clipboard  " | cliphist decode | wl-copy
