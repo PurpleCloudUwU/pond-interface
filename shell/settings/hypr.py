@@ -148,7 +148,10 @@ def render(state=None):
            '-- change these settings in Pond, or remove require("config.pond") from',
            '-- hyprland.lua to go back to the previous setup.', '']
 
+    out.append('hl.env("XCURSOR_THEME", "capitaine-cursors")')
+    out.append('hl.env("XCURSOR_SIZE", "24")')
     out.append('hl.on("hyprland.start", function ()')
+    out.append('    hl.exec_cmd("hyprctl setcursor capitaine-cursors 24")')
     out.append(f'    hl.exec_cmd({lua_string(BIN / "pond-session")})')
     out.append('end)')
     out.append('')
