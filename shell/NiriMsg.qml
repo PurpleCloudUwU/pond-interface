@@ -19,6 +19,7 @@ Singleton {
   property var dragOrigin: null
   property bool _workspaceLauncherOpen: false
   property int _lastFocusedWorkspace: 0
+  property string _lastFocusedOutput: ""
   property var _windows: ({})
   property var _appInfoCache: ({})
   property ListModel workspaceRows: ListModel {}
@@ -268,7 +269,11 @@ Singleton {
     const focused = list.find(w => w.isFocused);
     const focusedId = focused ? focused.id : 0;
     const occupied = focused && Object.values(wins).some(w => w.workspaceId === focusedId);
-    if (_lastFocusedWorkspace && focusedId !== _lastFocusedWorkspace && focused && !occupied && !dragOrigin) {
+    // Only a workspace switch on the same monitor counts: moving the pointer
+    // to another monitor also changes the focused workspace in Hyprland.
+    const sameOutput = focusedOutputName === _lastFocusedOutput;
+    if (_lastFocusedWorkspace && sameOutput && focusedId !== _lastFocusedWorkspace
+        && focused && !occupied && !dragOrigin) {
       _workspaceLauncherOpen = true;
       Quickshell.execDetached([_bin + "pond-launcher", "open"]);
     } else if (_workspaceLauncherOpen && occupied) {
@@ -276,6 +281,7 @@ Singleton {
       Quickshell.execDetached([_bin + "pond-launcher", "close"]);
     }
     _lastFocusedWorkspace = focusedId;
+    _lastFocusedOutput = focusedOutputName;
     _recompute();
   }
 
