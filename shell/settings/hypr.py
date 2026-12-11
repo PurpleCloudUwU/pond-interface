@@ -156,6 +156,38 @@ def render(state=None):
     out.append('end)')
     out.append('')
 
+    # Window look from Pond's Niri layout: thin grey focus ring, 10px gutters, 12px corners.
+    out += ['hl.config({',
+            '    general = {',
+            '        gaps_in = 5,',
+            '        gaps_out = 10,',
+            '        border_size = 2,',
+            '        col = {',
+            '            active_border = "rgba(8a8a8a99)",',
+            '            inactive_border = "rgba(50505055)",',
+            '        },',
+            '    },',
+            '    group = {',
+            '        col = {',
+            '            border_active = "rgba(8a8a8a99)",',
+            '            border_inactive = "rgba(50505055)",',
+            '            border_locked_active = "rgba(b0b0b0aa)",',
+            '            border_locked_inactive = "rgba(50505055)",',
+            '        },',
+            '        groupbar = {',
+            '            col = {',
+            '                active = "rgba(8a8a8a99)",',
+            '                inactive = "rgba(50505055)",',
+            '                locked_active = "rgba(b0b0b0aa)",',
+            '                locked_inactive = "rgba(50505055)",',
+            '            },',
+            '        },',
+            '    },',
+            '    decoration = {',
+            '        rounding = 12,',
+            '    },',
+            '})', '']
+
     inp = state['input']
     if inp:
         fields = []
