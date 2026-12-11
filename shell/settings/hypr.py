@@ -6,6 +6,7 @@ them to ~/.config/hypr/config/pond.lua, which hyprland.lua requires last. The
 user's own Hyprland files are never rewritten.
 """
 import fcntl
+import itertools
 import json
 import os
 from pathlib import Path
@@ -41,8 +42,57 @@ BINDS = [
      'cmd': 'qs -c pond-shell ipc call settings open appearance', 'listed': True},
     {'id': 'screenshot', 'section': 'Screenshots', 'label': 'Screenshot (Region)', 'keys': 'Print',
      'cmd': f'{BIN}/pond-screenshot region', 'listed': True},
+    {'id': 'screenshot-mod', 'section': 'Screenshots', 'label': 'Screenshot', 'keys': 'Mod+S',
+     'cmd': f'{BIN}/pond-screenshot region', 'listed': True},
+    {'id': 'screenshot-shift', 'section': 'Screenshots', 'label': 'Screenshot (alternative)', 'keys': 'Mod+Shift+S',
+     'cmd': f'{BIN}/pond-screenshot region', 'listed': False},
     {'id': 'screenshot-full', 'section': 'Screenshots', 'label': 'Screenshot (Screen)', 'keys': 'Mod+Print',
      'cmd': f'{BIN}/pond-screenshot output', 'listed': True},
+    # Pond's window keybinds (Niri's scrolling-layout column actions left out).
+    {'id': 'close', 'section': 'Window Movement and Focus', 'keys': 'Mod+Q', 'dsp': 'hl.dsp.window.close()', 'label': 'Close Window', 'listed': True},
+    {'id': 'focus-left', 'section': 'Window Movement and Focus', 'keys': 'Mod+Left', 'dsp': "hl.dsp.focus({ direction = 'left' })"},
+    {'id': 'move-left', 'section': 'Window Movement and Focus', 'keys': 'Mod+Ctrl+Left', 'dsp': "hl.dsp.window.move({ direction = 'l' })"},
+    {'id': 'focus-monitor-left', 'section': 'Window Movement and Focus', 'keys': 'Mod+Shift+Left', 'dsp': "hl.dsp.focus({ monitor = 'l' })"},
+    {'id': 'move-monitor-left', 'section': 'Window Movement and Focus', 'keys': 'Mod+Shift+Ctrl+Left', 'dsp': "hl.dsp.window.move({ monitor = 'l' })"},
+    {'id': 'focus-right', 'section': 'Window Movement and Focus', 'keys': 'Mod+Right', 'dsp': "hl.dsp.focus({ direction = 'right' })"},
+    {'id': 'move-right', 'section': 'Window Movement and Focus', 'keys': 'Mod+Ctrl+Right', 'dsp': "hl.dsp.window.move({ direction = 'r' })"},
+    {'id': 'focus-monitor-right', 'section': 'Window Movement and Focus', 'keys': 'Mod+Shift+Right', 'dsp': "hl.dsp.focus({ monitor = 'r' })"},
+    {'id': 'move-monitor-right', 'section': 'Window Movement and Focus', 'keys': 'Mod+Shift+Ctrl+Right', 'dsp': "hl.dsp.window.move({ monitor = 'r' })"},
+    {'id': 'focus-up', 'section': 'Window Movement and Focus', 'keys': 'Mod+Up', 'dsp': "hl.dsp.focus({ direction = 'up' })"},
+    {'id': 'move-up', 'section': 'Window Movement and Focus', 'keys': 'Mod+Ctrl+Up', 'dsp': "hl.dsp.window.move({ direction = 'u' })"},
+    {'id': 'focus-monitor-up', 'section': 'Window Movement and Focus', 'keys': 'Mod+Shift+Up', 'dsp': "hl.dsp.focus({ monitor = 'u' })"},
+    {'id': 'move-monitor-up', 'section': 'Window Movement and Focus', 'keys': 'Mod+Shift+Ctrl+Up', 'dsp': "hl.dsp.window.move({ monitor = 'u' })"},
+    {'id': 'focus-down', 'section': 'Window Movement and Focus', 'keys': 'Mod+Down', 'dsp': "hl.dsp.focus({ direction = 'down' })"},
+    {'id': 'move-down', 'section': 'Window Movement and Focus', 'keys': 'Mod+Ctrl+Down', 'dsp': "hl.dsp.window.move({ direction = 'd' })"},
+    {'id': 'focus-monitor-down', 'section': 'Window Movement and Focus', 'keys': 'Mod+Shift+Down', 'dsp': "hl.dsp.focus({ monitor = 'd' })"},
+    {'id': 'move-monitor-down', 'section': 'Window Movement and Focus', 'keys': 'Mod+Shift+Ctrl+Down', 'dsp': "hl.dsp.window.move({ monitor = 'd' })"},
+    {'id': 'ws-next', 'section': 'Workspace Switching', 'keys': 'Mod+mouse_down', 'dsp': "hl.dsp.focus({ workspace = 'm+1' })"},
+    {'id': 'ws-prev', 'section': 'Workspace Switching', 'keys': 'Mod+mouse_up', 'dsp': "hl.dsp.focus({ workspace = 'm-1' })"},
+    {'id': 'move-ws-next', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+mouse_down', 'dsp': "hl.dsp.window.move({ workspace = 'm+1' })"},
+    {'id': 'move-ws-prev', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+mouse_up', 'dsp': "hl.dsp.window.move({ workspace = 'm-1' })"},
+    {'id': 'ws-1', 'section': 'Workspace Switching', 'keys': 'Mod+code:10', 'dsp': "hl.dsp.focus({ workspace = '1' })"},
+    {'id': 'move-ws-1', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+code:10', 'dsp': "hl.dsp.window.move({ workspace = '1' })"},
+    {'id': 'ws-2', 'section': 'Workspace Switching', 'keys': 'Mod+code:11', 'dsp': "hl.dsp.focus({ workspace = '2' })"},
+    {'id': 'move-ws-2', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+code:11', 'dsp': "hl.dsp.window.move({ workspace = '2' })"},
+    {'id': 'ws-3', 'section': 'Workspace Switching', 'keys': 'Mod+code:12', 'dsp': "hl.dsp.focus({ workspace = '3' })"},
+    {'id': 'move-ws-3', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+code:12', 'dsp': "hl.dsp.window.move({ workspace = '3' })"},
+    {'id': 'ws-4', 'section': 'Workspace Switching', 'keys': 'Mod+code:13', 'dsp': "hl.dsp.focus({ workspace = '4' })"},
+    {'id': 'move-ws-4', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+code:13', 'dsp': "hl.dsp.window.move({ workspace = '4' })"},
+    {'id': 'ws-5', 'section': 'Workspace Switching', 'keys': 'Mod+code:14', 'dsp': "hl.dsp.focus({ workspace = '5' })"},
+    {'id': 'move-ws-5', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+code:14', 'dsp': "hl.dsp.window.move({ workspace = '5' })"},
+    {'id': 'ws-6', 'section': 'Workspace Switching', 'keys': 'Mod+code:15', 'dsp': "hl.dsp.focus({ workspace = '6' })"},
+    {'id': 'move-ws-6', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+code:15', 'dsp': "hl.dsp.window.move({ workspace = '6' })"},
+    {'id': 'ws-7', 'section': 'Workspace Switching', 'keys': 'Mod+code:16', 'dsp': "hl.dsp.focus({ workspace = '7' })"},
+    {'id': 'move-ws-7', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+code:16', 'dsp': "hl.dsp.window.move({ workspace = '7' })"},
+    {'id': 'ws-8', 'section': 'Workspace Switching', 'keys': 'Mod+code:17', 'dsp': "hl.dsp.focus({ workspace = '8' })"},
+    {'id': 'move-ws-8', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+code:17', 'dsp': "hl.dsp.window.move({ workspace = '8' })"},
+    {'id': 'ws-9', 'section': 'Workspace Switching', 'keys': 'Mod+code:18', 'dsp': "hl.dsp.focus({ workspace = '9' })"},
+    {'id': 'move-ws-9', 'section': 'Workspace Switching', 'keys': 'Mod+Ctrl+code:18', 'dsp': "hl.dsp.window.move({ workspace = '9' })"},
+    {'id': 'ws-previous', 'section': 'Workspace Switching', 'keys': 'Mod+Tab', 'dsp': "hl.dsp.focus({ workspace = 'previous' })", 'label': 'Previous Workspace', 'listed': True},
+    {'id': 'float', 'section': 'Modes', 'keys': 'Mod+T', 'dsp': "hl.dsp.window.float({ action = 'toggle' })", 'label': 'Toggle Floating', 'listed': True},
+    {'id': 'fullscreen', 'section': 'Modes', 'keys': 'Mod+F', 'dsp': 'hl.dsp.window.fullscreen()', 'label': 'Fullscreen', 'listed': True},
+    {'id': 'quit', 'section': 'Exit / Power', 'keys': 'Ctrl+Alt+Delete', 'dsp': 'hl.dsp.exit()', 'label': 'Quit Hyprland', 'listed': True},
+    {'id': 'monitors-off', 'section': 'Exit / Power', 'keys': 'Mod+Shift+P', 'dsp': "hl.dsp.dpms({ action = 'off' })", 'label': 'Turn Off Screens', 'listed': True},
     {'id': 'volume-up', 'section': 'Media', 'keys': 'XF86AudioRaiseVolume', 'opts': 'locked = true, repeating = true',
      'cmd': 'qs -c pond-shell ipc call volume increase'},
     {'id': 'volume-down', 'section': 'Media', 'keys': 'XF86AudioLowerVolume', 'opts': 'locked = true, repeating = true',
@@ -216,13 +266,24 @@ def render(state=None):
     out.append('    pcall(hl.unbind, keys)')
     out.append('    hl.bind(keys, hl.dsp.exec_cmd(cmd), opts)')
     out.append('end')
+    out.append('local function pond_bind_dsp(keys, dispatcher, opts)')
+    out.append('    pcall(hl.unbind, keys)')
+    out.append('    hl.bind(keys, dispatcher, opts)')
+    out.append('end')
     for keys in RETIRED:
         out.append(f'pcall(hl.unbind, {lua_string(keys)})')
     for bind in BINDS:
         keys = bind_keys(state, bind)
         if not keys: continue
         opts = '{ ' + bind['opts'] + ' }' if bind.get('opts') else 'nil'
-        out.append(f'pond_bind({lua_string(hypr_key(keys))}, {lua_string(bind["cmd"])}, {opts})')
+        # hl.unbind matches the modifier order literally; clear every spelling.
+        *mods, key = hypr_key(keys).split(' + ')
+        for order in sorted(set(itertools.permutations(mods)) - {tuple(mods)}):
+            out.append(f'pcall(hl.unbind, {lua_string(" + ".join([*order, key]))})')
+        if 'dsp' in bind:
+            out.append(f'pond_bind_dsp({lua_string(hypr_key(keys))}, {bind["dsp"]}, {opts})')
+        else:
+            out.append(f'pond_bind({lua_string(hypr_key(keys))}, {lua_string(bind["cmd"])}, {opts})')
     out.append('')
 
     atomic_write(LUA, '\n'.join(out))
