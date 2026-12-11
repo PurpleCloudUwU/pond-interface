@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Niri display settings: advertised modes, persistent changes and draft layouts.
+"""Display settings (Hyprland port): advertised modes, persistent changes and draft layouts.
 
 No custom modes. Validate under a lock, atomically save, reload and verify.
 A failed transaction restores both the saved configuration and live outputs.
@@ -17,11 +17,8 @@ import tempfile
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from kdl import atomic_write, nodes, tokens
+import hypr
 
-CONFIG = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'niri'
-GREETER = Path('/var/lib/pond-greeter/outputs.kdl')
-GREETER_KEYS = ('mode', 'scale', 'transform', 'position', 'focus-at-startup')
 SCALES = (0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2)
 TRANSFORMS = {
     'Normal': 'normal', '90': '90', '180': '180', '270': '270',
@@ -38,11 +35,7 @@ def run(*args):
 
 
 def outputs():
-    active = {k: v for k, v in json.loads(run('niri', 'msg', '-j', 'outputs')).items() if v.get('logical')}
-    for name, monitor in active.items():
-        if monitor.get('current_mode') is None:
-            raise ValueError(f'Cannot edit displays: the current mode for {name} is unavailable')
-    return active
+    return hypr.outputs()
 
 
 def mode_id(m):
@@ -86,23 +79,15 @@ def geometry(data):
 
 
 def primary(data):
-    try: text = (CONFIG / 'cfg/display.kdl').read_text()
-    except OSError: text = ''
-    ts, positioned = tokens(text), set()
-    for first, end, op, cl in nodes(ts):
-        if ts[first][0] != 'output' or op is None: continue
-        try: target = json.loads(ts[first + 1][0]).lower()
-        except (ValueError, IndexError): continue
-        keys = {ts[child][0] for child, *_ in nodes(ts, op + 1, cl)}
-        for name, m in data.items():
-            if target not in (name.lower(), identity(m).lower()): continue
-            if 'focus-at-startup' in keys: return name
-            if 'position' in keys: positioned.add(name)
-    def startup_order(name):
-        make, model, serial = (data[name].get(k) for k in ('make', 'model', 'serial'))
-        make, model = ('' if v in (None, 'Unknown') else v for v in (make, model))
-        return name not in positioned, not (make or model or serial), make, model, serial or '', name
-    return min(data, key=startup_order, default='')
+    saved = hypr.load_state().get('primary', '')
+    if saved in data: return saved
+    try: focused = next(m['name'] for m in hypr.hyprctl_json('monitors') if m.get('focused'))
+    except (StopIteration, RuntimeError, ValueError): focused = ''
+    # Without a saved choice, prefer the largest, fastest display.
+    def rank(name):
+        mode = current_mode(data[name])
+        return (-mode['width'] * mode['height'], -mode['refresh_rate'], name != focused, name)
+    return min(data, key=rank, default='')
 
 
 def status(data=None):
@@ -198,71 +183,8 @@ def reflow(before, after):
     return normalize(placed)
 
 
-# Only direct children of an active output are modified.
-def patch_output(text, names, changes):
-    ts = tokens(text)
-    matches = []
-    for first, end, op, cl in nodes(ts):
-        if ts[first][0] != 'output' or op is None: continue
-        try: name = json.loads(ts[first + 1][0])
-        except (ValueError, IndexError): continue
-        if name.lower() in [n.lower() for n in names]: matches.append((op, cl))
-    if len(matches) > 1: raise ValueError('Multiple matching output blocks; consolidate them before changing this display')
-    if not matches:
-        body = '\n'.join('    ' + v for v in changes.values() if v is not None)
-        return text.rstrip() + '\n\noutput ' + json.dumps(names[0]) + ' {\n' + body + '\n}\n'
-    op, cl = matches[0]
-    edits, found = [], set()
-    for first, end, _, _ in nodes(ts, op + 1, cl):
-        key = ts[first][0]
-        if key not in changes: continue
-        if key in found: raise ValueError('Duplicate display setting: ' + key)
-        found.add(key)
-        start, stop = ts[first][1], ts[end - 1][2]
-        if changes[key] is None:
-            if end < cl and ts[end][0] == ';': stop = ts[end][2]
-            line_start = text.rfind('\n', 0, start) + 1
-            line_end = text.find('\n', stop)
-            if line_end < 0: line_end = len(text)
-            # Remove an otherwise empty line, but preserve trailing comments.
-            if not text[line_start:start].strip() and not text[stop:line_end].strip():
-                start, stop = line_start, min(line_end + 1, len(text))
-        edits.append((start, stop, changes[key] or ''))
-    missing = ['    ' + value + '\n' for key, value in changes.items() if key not in found and value is not None]
-    if missing:
-        closing = ts[cl][1]
-        line_start = text.rfind('\n', 0, closing) + 1
-        standalone = not text[line_start:closing].strip()
-        insertion = line_start if standalone else closing
-        edits.append((insertion, insertion, ('' if standalone else '\n') + ''.join(missing)))
-    for start, end, value in sorted(edits, reverse=True): text = text[:start] + value + text[end:]
-    return text
-
-
-def validate_config(text):
-    with tempfile.TemporaryDirectory(prefix='pond-display-validate-') as directory:
-        stage = Path(directory) / 'niri'
-        shutil.copytree(CONFIG, stage)
-        (stage / 'cfg/display.kdl').write_text(text)
-        run('niri', 'validate', '-c', str(stage / 'config.kdl'))
-
-
 def publish():
-    ts = tokens((CONFIG / 'cfg/display.kdl').read_text())
-    lines = []
-    for first, _, op, cl in nodes(ts):
-        if ts[first][0] != 'output' or op is None: continue
-        children = [' '.join(t[0] for t in ts[a:b]) for a, b, _, _ in nodes(ts, op + 1, cl) if ts[a][0] in GREETER_KEYS]
-        lines.append(f'output {ts[first + 1][0]} {{ ' + ''.join(c + '; ' for c in children) + '}\n')
-    with tempfile.NamedTemporaryFile('w', dir=GREETER.parent, delete=False) as f:
-        f.write(''.join(lines)); os.fchmod(f.fileno(), 0o644)
-    os.replace(f.name, GREETER)
-
-
-def command(name, *args):
-    # JSON output also catches Niri's OutputWasMissing result (exit status 0).
-    response = json.loads(run('niri', 'msg', '-j', 'output', name, *args))
-    if 'OutputWasMissing' in json.dumps(response): raise RuntimeError('Display disconnected before the change was applied')
+    return {}
 
 
 def same_settings(actual, wanted):
@@ -271,44 +193,41 @@ def same_settings(actual, wanted):
         a = actual[name]
         if identity(a) != identity(m) or mode_id(current_mode(a)) != mode_id(current_mode(m)): return False
         if a.get('vrr_enabled') != m.get('vrr_enabled'): return False
-        if any(a['logical'][k] != m['logical'][k] for k in ('x', 'y', 'width', 'height', 'scale', 'transform')): return False
+        if any(a['logical'][k] != m['logical'][k] for k in ('x', 'y', 'width', 'height', 'transform')): return False
+        if abs(a['logical']['scale'] - m['logical']['scale']) > .01: return False
     return True
 
 
 def wait_for(wanted):
-    for _ in range(30):
+    for _ in range(40):
         actual = outputs()
         if same_settings(actual, wanted): return actual
         time.sleep(.1)
-    raise RuntimeError('The compositor did not accept the requested display settings')
+    raise RuntimeError('Hyprland did not accept the requested display settings')
 
 
-def set_positions(rects):
-    # First move outputs apart to avoid Niri's overlap fallback during a swap.
-    for i, r in enumerate(rects): command(r['name'], 'position', 'set', str(100000 + i * 20000), '100000')
-    for r in rects: command(r['name'], 'position', 'set', '--', str(r['x']), str(r['y']))
+def save_monitors(data, primary_name=None):
+    with hypr.Locked():
+        state = hypr.load_state()
+        previous = json.loads(json.dumps(state))
+        state['monitors'] = {name: hypr.monitor_entry(m) for name, m in data.items()}
+        if primary_name is not None: state['primary'] = primary_name
+        hypr.save_state(state)
+        hypr.render(state)
+        hypr.run('hyprctl', 'reload')
+    return previous
 
 
-def reload_config():
-    run("niri", "msg", "action", "load-config-file")
-
-
-def restore(before):
-    live = outputs()
-    if same_settings(live, before): return
-    for name, m in before.items():
-        if name not in live or identity(live[name]) != identity(m): continue
-        if mode_id(current_mode(live[name])) != mode_id(current_mode(m)): command(name, 'mode', mode_id(current_mode(m)))
-        if live[name]['logical']['scale'] != m['logical']['scale']: command(name, 'scale', str(m['logical']['scale']))
-        if live[name]['logical']['transform'] != m['logical']['transform']: command(name, 'transform', TRANSFORMS[m['logical']['transform']])
-        if live[name].get('vrr_enabled') != m.get('vrr_enabled'): command(name, 'vrr', 'on' if m.get('vrr_enabled') else 'off')
-    rects = [r for r in geometry(before) if r['name'] in live and r['identity'] == identity(live[r['name']])]
-    if rects: set_positions(rects)
+def restore(previous):
+    hypr.save_state(previous)
+    hypr.render(previous)
+    hypr.run('hyprctl', 'reload')
 
 
 def apply(action, name='', value='', expected_identity=''):
-    path = CONFIG / 'cfg/display.kdl'
-    with (CONFIG / '.pond-display.lock').open('w') as lock:
+    lock_path = hypr.STATE.parent / '.pond-display.lock'
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with lock_path.open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
         before = outputs()
         wanted = copy.deepcopy(before)
@@ -348,7 +267,7 @@ def apply(action, name='', value='', expected_identity=''):
                 m['vrr_enabled'] = value == 'on'
                 changes[name] = {'variable-refresh-rate': 'variable-refresh-rate' if value == 'on' else None}
             elif action == 'primary':
-                for output in before: changes[output] = {'focus-at-startup': 'focus-at-startup' if output == name else None}
+                pass
             else: raise ValueError('Unknown display action')
             w, h = map(int, logical_size(m))
             m['logical'].update(width=w, height=h)
@@ -357,35 +276,17 @@ def apply(action, name='', value='', expected_identity=''):
         for r in rects:
             wanted[r['name']]['logical'].update(x=r['x'], y=r['y'])
             changes.setdefault(r['name'], {})['position'] = f'position x={r["x"]} y={r["y"]}'
-        previous = path.read_text()
-        updated = previous
-        for output, props in changes.items(): updated = patch_output(updated, [output, identity(before[output])], props)
-        validate_config(updated)
-        # Validation and EDID discovery precede every live mutation.
         if geometry(outputs()) != geometry(before): raise ValueError('Displays changed. Please try again.')
-        saved = False
+        previous = save_monitors(wanted, name if action == 'primary' else None)
         try:
-            if path.read_text() != previous: raise RuntimeError('Display configuration changed elsewhere. Please try again.')
-            atomic_write(path, updated); saved = True
-            # Niri's explicit reload applies the whole layout together. Saving
-            # before reload also prevents a delayed watcher event from reverting
-            # a newer IPC-only mode change to the previous saved mode.
-            reload_config()
-            result = wait_for(wanted)
-            try: publish()
-            except OSError: pass
+            result = wait_for(wanted) if action != 'primary' else outputs()
             return status(result)
         except Exception as error:
             try:
-                if saved and path.read_text() == updated:
-                    atomic_write(path, previous)
-                    reload_config()
-                    time.sleep(.2)
-                    restore(before)
-                    wait_for(before)
+                restore(previous)
+                wait_for(before)
             except Exception as rollback: raise RuntimeError(f'{error}; could not fully restore displays: {rollback}') from error
             raise
-
 
 
 def main():

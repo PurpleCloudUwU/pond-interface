@@ -1,0 +1,4 @@
+#!/bin/sh
+# Clipboard history via cliphist, picked with fuzzel.
+pkill -x fuzzel && exit 0
+cliphist list | fuzzel --dmenu --prompt "Clipboard  " | cliphist decode | wl-copy

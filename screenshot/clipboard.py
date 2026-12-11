@@ -1,4 +1,4 @@
-"""Transfer Niri's completed PNG to/from the screenshot preview."""
+"""Transfer a completed screenshot PNG to/from the screenshot preview."""
 
 import base64
 from pathlib import Path

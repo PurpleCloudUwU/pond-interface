@@ -1,0 +1,5 @@
+#!/bin/sh
+# Lock the session with Pond's lock screen (reuses a running instance).
+. "$(dirname "$(readlink -f "$0")")/pond-env"
+LOCK="$POND_ROOT/lockscreen"
+qs -p "$LOCK" ipc call lockscreen lock 2>/dev/null || exec qs -d -p "$LOCK"

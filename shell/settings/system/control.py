@@ -10,9 +10,7 @@ import xml.etree.ElementTree as ET
 from PyQt6.QtCore import QDateTime, QLocale, QTimeZone
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from kdl import atomic_write, get_properties, set_properties
-
-INPUT = Path(os.environ.get('XDG_CONFIG_HOME', Path.home() / '.config')) / 'niri/cfg/input.kdl'
+import hypr
 ENGLISH = QLocale('en_US')
 
 
@@ -42,7 +40,12 @@ def languages(names=()):
 
 
 def keyboard():
-    return json.loads(run('niri', 'msg', '-j', 'keyboard-layouts'))
+    return hypr.keyboard()
+
+
+def option(name):
+    value = hypr.hyprctl_json('getoption', name)
+    return next(v for k, v in value.items() if k not in ('option', 'set'))
 
 
 def zone(identifier, now):
@@ -68,22 +71,22 @@ def timezones(current):
     return sorted(groups.values(), key=lambda z: (z['minutes'], z['label']))
 
 
-def pointer_settings(text, device):
-    values = get_properties(text, ('input', device))
-    return {'speed': (values.get('accel-speed', 0) + 1) / 2, 'scroll': values.get('scroll-factor', 1),
-            'acceleration': values.get('accel-profile') != 'flat',
-            'natural': 'natural-scroll' in values}
+def pointer_settings(device):
+    prefix = 'input:touchpad:' if device == 'touchpad' else 'input:'
+    return {'speed': (float(option('input:sensitivity')) + 1) / 2,
+            'scroll': float(option(prefix + 'scroll_factor')),
+            'acceleration': option('input:accel_profile') != 'flat',
+            'natural': bool(option(prefix + 'natural_scroll'))}
 
 
 def status():
     ids = {item['label']: item['id'] for item in layouts()}
     names = keyboard()['names']
     timezone = bytes(QTimeZone.systemTimeZoneId()).decode()
-    text = INPUT.read_text()
     devices = subprocess.run(['udevadm', 'info', '--export-db', '--subsystem-match=input'], capture_output=True, text=True).stdout
     return {'selectedLanguages': [ids.get(name, name) for name in names], 'languageNames': names,
             'timezone': timezone, 'timezoneLabel': zone(timezone, QDateTime.currentDateTimeUtc())['label'],
-            'pointers': {device: pointer_settings(text, device) for device in ('mouse', 'touchpad')},
+            'pointers': {device: pointer_settings(device) for device in ('mouse', 'touchpad')},
             'pointerDevice': 'touchpad' if 'ID_INPUT_TOUCHPAD=1' in devices else 'mouse'}
 
 
@@ -92,13 +95,15 @@ def load():
     return dict(result, languages=languages(result['languageNames']), timezones=timezones(result['timezone']))
 
 
-def apply_languages(text, names):
-    atomic_write(INPUT, text)
-    run('niri', 'msg', 'action', 'load-config-file')
+def apply_languages(layout, variant, names):
+    with hypr.Locked():
+        state = hypr.load_state()
+        state['input'].update(kb_layout=layout, kb_variant=variant)
+        hypr.apply(state)
     for _ in range(30):
         if keyboard()['names'] == names: return
         time.sleep(.1)
-    raise RuntimeError('Niri did not apply the keyboard languages')
+    raise RuntimeError('Hyprland did not apply the keyboard languages')
 
 
 def toggle_language(identifier):
@@ -115,14 +120,9 @@ def toggle_language(identifier):
     if not chosen: raise ValueError('Keep at least one keyboard language')
     names = [labels[value] for value in chosen]
     layout, variant = zip(*(value.rstrip(')').partition('(')[::2] for value in chosen))
-    previous = INPUT.read_text()
-    try: apply_languages(set_properties(previous, ('input', 'keyboard', 'xkb'),
-                                        {'layout': ','.join(layout), 'variant': ','.join(variant)}), names)
-    except Exception:
-        apply_languages(previous, current['names'])
-        raise
+    apply_languages(','.join(layout), ','.join(variant), names)
     active = current['names'][current['current_idx']]
-    if active in names: run('niri', 'msg', 'action', 'switch-layout', str(names.index(active)))
+    if active in names: run('hyprctl', 'switchxkblayout', 'all', str(names.index(active)))
     return status()
 
 
@@ -132,16 +132,19 @@ def set_timezone(identifier):
 
 
 def set_mouse(pointers):
-    text = INPUT.read_text()
     pointers = json.loads(pointers)
-    for device in ('mouse', 'touchpad'):
-        values = pointers[device]
-        text = set_properties(text, ('input', device), {
-            'accel-speed': round(values['speed'] * 2 - 1, 2), 'scroll-factor': round(max(values['scroll'], .1), 2),
-            'accel-profile': 'adaptive' if values['acceleration'] else 'flat',
-            'natural-scroll': values['natural']})
-    atomic_write(INPUT, text)
-    run('niri', 'msg', 'action', 'load-config-file')
+    # Hyprland shares speed and acceleration between mice and touchpads; the
+    # device Pond is showing decides them.
+    device = status()['pointerDevice']
+    values = pointers[device]
+    with hypr.Locked():
+        state = hypr.load_state()
+        state['input'].update(sensitivity=round(values['speed'] * 2 - 1, 2),
+                              accel_profile='adaptive' if values['acceleration'] else 'flat',
+                              scroll_factor=round(max(pointers['mouse']['scroll'], .1), 2),
+                              natural_scroll=bool(pointers['mouse']['natural']),
+                              touchpad_natural_scroll=bool(pointers['touchpad']['natural']))
+        hypr.apply(state)
     return status()
 
 

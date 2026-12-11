@@ -2,8 +2,12 @@ pragma Singleton
 import QtQuick
 import Quickshell
 import Quickshell.Io
+import Quickshell.Hyprland
 import Pond.Screenshot as Screenshot
 
+// Hyprland port of Pond's Niri bridge. The file keeps its name and public API so
+// the sidebar, minimap and notifications work unchanged. Window ids are the
+// numeric value of Hyprland's window address.
 Singleton {
   id: root
 
@@ -14,22 +18,60 @@ Singleton {
   property bool overviewOpen: false
   property var dragOrigin: null
   property bool _workspaceLauncherOpen: false
+  property int _lastFocusedWorkspace: 0
   property var _windows: ({})
   property var _appInfoCache: ({})
   property ListModel workspaceRows: ListModel {}
-  readonly property string focusedOutputName: {
-    for (const workspace of workspaces) {
-      if (workspace.isFocused)
-        return String(workspace.output || "");
-    }
-    return "";
+  property string focusedOutputName: ""
+
+  readonly property string _bin: Quickshell.shellDir + "/../bin/"
+
+  function _address(id) { return "0x" + Number(id).toString(16); }
+  function _idOf(address) {
+    const value = parseInt(String(address || "0x0"), 16);
+    return value > 0 ? value : null;
   }
+  function _lua(text) { return "'" + String(text).replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'"; }
+
+  // Runs one or more Hyprland dispatchers; done(success) is called afterwards.
+  function _dispatch(calls, done) {
+    const lua = calls.map(call => "hl.dispatch(" + call + ")").join("; ");
+    const process = dispatchComponent.createObject(root, { command: ["hyprctl", "eval", lua], done: done || null });
+    process.running = true;
+    return true;
+  }
+
+  Component {
+    id: dispatchComponent
+    Process {
+      id: dispatcher
+      property var done
+      stdout: StdioCollector { id: reply }
+      onExited: code => {
+        const ok = code === 0 && reply.text.trim() === "ok";
+        if (!ok) console.warn("pond: hyprctl eval failed:", reply.text.trim());
+        if (done) done(ok);
+        root._refresh();
+        destroy();
+      }
+    }
+  }
+
   function focusWindow(id) {
-    Quickshell.execDetached(["niri", "msg", "action", "focus-window", "--id", String(id)]);
+    _dispatch(["hl.dsp.focus({ window = " + _lua("address:" + _address(id)) + " })"]);
+  }
+
+  function _focusWorkspaceCalls(id) {
+    const workspace = workspaces.find(w => w.id === id);
+    const calls = [];
+    if (workspace && workspace.output && workspace.output !== focusedOutputName)
+      calls.push("hl.dsp.focus({ monitor = " + _lua(workspace.output) + " })");
+    calls.push("hl.dsp.focus({ workspace = " + _lua(String(id)) + " })");
+    return calls;
   }
 
   function focusWorkspace(id) {
-    _move([{ FocusWorkspace: { reference: { Id: id } } }], () => {});
+    _dispatch(_focusWorkspaceCalls(id));
   }
 
   function onFocusedOutput(workspaceId) {
@@ -39,144 +81,202 @@ Singleton {
   function openLauncher(workspaceId) {
     const workspace = workspaces.find(workspace => workspace.id === workspaceId);
     if (!workspace) return;
-    _move(workspace.isFocused ? [] : [{ FocusWorkspace: { reference: { Id: workspaceId } } }], success => {
-      if (success) Quickshell.execDetached(["vicinae", "open"]);
-    });
+    const open = () => Quickshell.execDetached([_bin + "pond-launcher"]);
+    if (workspace.isFocused) open();
+    else _dispatch(_focusWorkspaceCalls(workspaceId), success => { if (success) open(); });
   }
 
   function moveWindow(id, workspaceId, slot, done) {
-    const actions = _windowMoveActions(id, workspaceId, slot);
-    return actions !== null && _move(actions, done);
-  }
-
-  function _windowMoveActions(id, workspaceId, slot) {
     const window = _windows[id];
     if (!window || !workspaces.some(w => w.id === workspaceId))
-      return null;
-    const actions = [];
-    if (window.workspaceId !== workspaceId)
-      actions.push({ MoveWindowToWorkspace: { window_id: id,
-        reference: { Id: workspaceId }, focus: false } });
-    if (!onFocusedOutput(workspaceId))
-      return actions;
-    if (window.isFloating)
-      actions.push({ MoveWindowToTiling: { id: id } });
-    else if (window.workspaceId === workspaceId && Object.values(_windows).filter(w =>
-        w.workspaceId === workspaceId && !w.isFloating
-        && _layoutPos(w)[0] === _layoutPos(window)[0]).length > 1)
-      actions.push({ ConsumeOrExpelWindowRight: { id: id } });
-    actions.push({ FocusWindow: { id: id } }, { MoveColumnToIndex: { index: slot + 1 } });
-    return actions;
+      return false;
+    if (window.workspaceId === workspaceId) {
+      Qt.callLater(() => done(true));
+      return true;
+    }
+    return _dispatch(["hl.dsp.window.move({ workspace = " + _lua(String(workspaceId))
+        + ", window = " + _lua("address:" + _address(id)) + ", follow = false })"], done);
   }
 
   function windowExists(id) { return _windows[id] !== undefined; }
 
+  // Hyprland has no overview: the drag moves the real window between workspaces.
   function showWindowOverview(id, done) {
     const window = _windows[id];
-    const workspace = workspaces.find(w => w.id === window?.workspaceId);
-    if (!workspace || dragOrigin) return false;
-    dragOrigin = Object.assign({}, window, { workspaceName: workspace.name,
-      overviewOpen: overviewOpen, stackSize: Object.values(_windows).filter(w =>
-        w.workspaceId === window.workspaceId && !w.isFloating
-        && _layoutPos(w)[0] === _layoutPos(window)[0]).length });
-    const actions = onFocusedOutput(window.workspaceId) ? [{ FocusWindow: { id: id } }] : [];
-    // Keep the source workspace available if its last window is previewed elsewhere.
-    if (!workspace.name)
-      actions.push({ SetWorkspaceName: { workspace: { Id: workspace.id },
-        name: "pond-drag-" + Quickshell.processId + "-" + workspace.id } });
-    actions.push({ OpenOverview: {} });
-    return _move(actions, done);
+    if (!window || dragOrigin) return false;
+    dragOrigin = Object.assign({}, window);
+    Qt.callLater(() => done(true));
+    return true;
   }
 
   function finishWindowDrag(restore, done) {
     const origin = dragOrigin;
     if (!origin) return false;
-    const actions = restore && windowExists(origin.id)
-        ? _windowMoveActions(origin.id, origin.workspaceId,
-            Math.max(0, _layoutPos(origin)[0] - 1)) : [];
-    if (!actions) return false;
-    if (restore && windowExists(origin.id)) {
-      if (origin.isFloating)
-        actions.push({ MoveWindowToFloating: { id: origin.id } });
-      else if (origin.stackSize > 1 && onFocusedOutput(origin.workspaceId)) {
-        actions.push({ ConsumeOrExpelWindowRight: { id: origin.id } });
-        for (let row = origin.stackSize; row > _layoutPos(origin)[1]; row--)
-          actions.push({ MoveWindowUp: {} });
-      }
-    }
-    if (!restore && onFocusedOutput(origin.workspaceId) && windowExists(origin.id)
-        && !onFocusedOutput(_windows[origin.id].workspaceId))
-      actions.push({ FocusWorkspace: { reference: { Id: origin.workspaceId } } });
-    if (!origin.workspaceName)
-      actions.push({ UnsetWorkspaceName: { reference: { Id: origin.workspaceId } } });
-    actions.push(origin.overviewOpen ? { OpenOverview: {} } : { CloseOverview: {} });
-    return _move(actions, success => {
+    const finish = success => {
       dragOrigin = null;
       _recompute();
       done(success);
-    });
-  }
-
-  function moveWorkspace(id, targetId, done) {
-    const target = workspaces.find(w => w.id === targetId);
-    if (!target || !workspaces.some(w => w.id === id && w.output === target.output))
-      return false;
-    return _move([{ MoveWorkspaceToIndex: { reference: { Id: id }, index: target.idx } }], done);
-  }
-
-  property var _moveActions: []
-  property var _moveDone: null
-
-  function _move(actions, done) {
-    if (_moveDone)
-      return false;
-    _moveActions = actions;
-    _moveDone = done;
-    moveTimeout.restart();
-    moveSocket.connected = true;
+    };
+    const current = _windows[origin.id];
+    if (restore && current && current.workspaceId !== origin.workspaceId)
+      return _dispatch(["hl.dsp.window.move({ workspace = " + _lua(String(origin.workspaceId))
+          + ", window = " + _lua("address:" + _address(origin.id)) + ", follow = false })"], finish);
+    Qt.callLater(() => finish(true));
     return true;
   }
 
-  function _nextMoveAction() {
-    if (_moveActions.length === 0) {
-      _finishMove(true);
-      return;
-    }
-    moveSocket.write(JSON.stringify({ Action: _moveActions.shift() }) + "\n");
-    moveSocket.flush();
+  // Workspaces in Hyprland are ordered by id and cannot be reordered.
+  function moveWorkspace(id, targetId, done) {
+    return false;
   }
 
-  function _finishMove(success) {
-    const done = _moveDone;
-    _moveDone = null;
-    _moveActions = [];
-    moveTimeout.stop();
-    moveSocket.connected = false;
-    if (done)
-      done(success);
+  // ── State from Hyprland ──────────────────────────────────────────────────
+
+  Connections {
+    target: Hyprland
+    function onRawEvent(event) {
+      if (event.name === "activelayout") {
+        const name = event.data.substring(event.data.indexOf(",") + 1);
+        const index = root.keyboardLayouts.indexOf(name);
+        if (index >= 0 && index !== root.keyboardLayoutIndex) {
+          root.keyboardLayoutIndex = index;
+          root.keyboardLayoutSwitched();
+        } else if (index < 0) {
+          keyboardQuery.running = true;
+        }
+        return;
+      }
+      if (event.name === "configreloaded")
+        keyboardQuery.running = true;
+      root._refresh();
+    }
   }
 
-  Socket {
-    id: moveSocket
-    path: Quickshell.env("NIRI_SOCKET")
-    onConnectedChanged: {
-      if (connected) root._nextMoveAction();
-      else if (root._moveDone) root._finishMove(false);
+  function _refresh() {
+    if (query.running) query.again = true;
+    else refreshDelay.restart();
+  }
+
+  Timer {
+    id: refreshDelay
+    interval: 25
+    onTriggered: query.running = true
+  }
+
+  Process {
+    id: query
+    property bool again: false
+    running: true
+    command: ["sh", "-c", 'printf \'{"w":%s,"c":%s,"m":%s}\\n\' "$(hyprctl -j workspaces)" "$(hyprctl -j clients)" "$(hyprctl -j monitors)"']
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          root._apply(JSON.parse(text));
+        } catch (e) {
+          console.log("pond: bad hyprctl reply:", e);
+        }
+      }
     }
-    onError: root._finishMove(false)
-    parser: SplitParser {
-      onRead: line => {
-        const reply = JSON.parse(line);
-        if (reply.Err) root._finishMove(false);
-        else root._nextMoveAction();
+    onExited: if (again) { again = false; root._refresh(); }
+  }
+
+  Process {
+    id: keyboardQuery
+    running: true
+    command: ["python3", Quickshell.shellDir + "/settings/hypr.py", "keyboard"]
+    stdout: StdioCollector {
+      onStreamFinished: {
+        try {
+          const state = JSON.parse(text);
+          root.keyboardLayouts = state.names;
+          root.keyboardLayoutIndex = state.current_idx;
+        } catch (e) {
+          console.log("pond: keyboard layouts unavailable:", e);
+        }
       }
     }
   }
 
-  Timer {
-    id: moveTimeout
-    interval: 1500
-    onTriggered: root._finishMove(false)
+  IpcHandler {
+    target: "screenshot"
+    function captured(path: string): void {
+      Screenshot.State.receive(path, Displays.sidebarFor(root.focusedOutputName));
+    }
+  }
+
+  function _apply(state) {
+    const monitors = state.m || [];
+    const focusedMonitor = monitors.find(m => m.focused);
+    focusedOutputName = focusedMonitor ? focusedMonitor.name : "";
+    const activeIds = monitors.map(m => m.activeWorkspace?.id);
+
+    // Window positions become Niri-style (column, row) slots per workspace.
+    const wins = {};
+    const tiled = {};
+    for (const c of state.c || []) {
+      if (!c.mapped || c.hidden || !c.workspace || c.workspace.id <= 0) continue;
+      const id = _idOf(c.address);
+      if (id === null) continue;
+      wins[id] = {
+        id: id, pid: c.pid, workspaceId: c.workspace.id, isFocused: c.focusHistoryID === 0,
+        isFloating: !!c.floating, appId: c["class"] || c.initialClass || "",
+        x: c.at[0], y: c.at[1], layout: null
+      };
+      if (!c.floating) (tiled[c.workspace.id] = tiled[c.workspace.id] || []).push(wins[id]);
+    }
+    for (const wsId in tiled) {
+      const columns = [...new Set(tiled[wsId].map(w => w.x))].sort((a, b) => a - b);
+      for (const w of tiled[wsId]) {
+        const column = columns.indexOf(w.x) + 1;
+        const row = tiled[wsId].filter(o => o.x === w.x && o.y < w.y).length + 1;
+        w.layout = { pos_in_scrolling_layout: [column, row] };
+      }
+    }
+    _windows = wins;
+
+    const list = [];
+    for (const w of state.w || []) {
+      if (w.id <= 0) continue;
+      list.push({
+        id: w.id, name: w.name && w.name !== String(w.id) ? w.name : "", output: w.monitor || "",
+        activeWindowId: _idOf(w.lastwindow),
+        isActive: activeIds.includes(w.id),
+        isFocused: !!focusedMonitor && focusedMonitor.activeWorkspace?.id === w.id,
+        isUrgent: false
+      });
+    }
+    // Niri always keeps an empty workspace per output; give each output one to create into.
+    const used = new Set(list.map(w => w.id));
+    let next = 1;
+    for (const m of monitors) {
+      const own = list.filter(w => w.output === m.name);
+      if (own.some(w => !Object.values(wins).some(c => c.workspaceId === w.id))) continue;
+      while (used.has(next)) next++;
+      used.add(next);
+      list.push({ id: next, name: "", output: m.name, activeWindowId: null,
+                  isActive: false, isFocused: false, isUrgent: false, virtual: true });
+    }
+    list.sort((a, b) => {
+      const outputOrder = a.output.localeCompare(b.output);
+      return outputOrder !== 0 ? outputOrder : (a.virtual === b.virtual ? a.id - b.id : a.virtual ? 1 : -1);
+    });
+    const counters = {};
+    for (const w of list) w.idx = counters[w.output] = (counters[w.output] || 0) + 1;
+    workspaces = list;
+
+    // Like Pond on Niri: switching to an empty workspace offers the launcher.
+    const focused = list.find(w => w.isFocused);
+    const focusedId = focused ? focused.id : 0;
+    const occupied = focused && Object.values(wins).some(w => w.workspaceId === focusedId);
+    if (_lastFocusedWorkspace && focusedId !== _lastFocusedWorkspace && focused && !occupied && !dragOrigin) {
+      _workspaceLauncherOpen = true;
+      Quickshell.execDetached([_bin + "pond-launcher"]);
+    } else if (_workspaceLauncherOpen && occupied) {
+      _workspaceLauncherOpen = false;
+      Quickshell.execDetached([_bin + "pond-launcher", "close"]);
+    }
+    _lastFocusedWorkspace = focusedId;
+    _recompute();
   }
 
   function appMatches(appId, appName, desktopEntry) {
@@ -195,119 +295,6 @@ Singleton {
     const window = Object.values(_windows).find(w => appMatches(w.appId, appName, desktopEntry));
     if (window) focusWindow(window.id);
     return !!window;
-  }
-
-  Process {
-    id: stream
-    command: ["niri", "msg", "-j", "event-stream"]
-    running: true
-    stdout: SplitParser {
-      onRead: line => {
-        try {
-          root._handleEvent(JSON.parse(line));
-        } catch (e) {
-          console.log("pond: bad event line:", e);
-        }
-      }
-    }
-    onExited: restartTimer.start()
-  }
-
-  Timer {
-    id: restartTimer
-    interval: 1500
-    onTriggered: stream.running = true
-  }
-
-  function _handleEvent(ev) {
-    if (ev.KeyboardLayoutsChanged) {
-      keyboardLayouts = ev.KeyboardLayoutsChanged.keyboard_layouts.names;
-      keyboardLayoutIndex = ev.KeyboardLayoutsChanged.keyboard_layouts.current_idx;
-      return;
-    } else if (ev.KeyboardLayoutSwitched) {
-      keyboardLayoutIndex = ev.KeyboardLayoutSwitched.idx;
-      keyboardLayoutSwitched();
-      return;
-    } else if (ev.ScreenshotCaptured) {
-      Screenshot.State.receive(ev.ScreenshotCaptured.path, Displays.sidebarFor(focusedOutputName));
-      return;
-    } else if (ev.OverviewOpenedOrClosed) {
-      overviewOpen = ev.OverviewOpenedOrClosed.is_open;
-    } else if (ev.WorkspacesChanged) {
-      const list = ev.WorkspacesChanged.workspaces.map(w => ({
-        id: w.id, idx: w.idx, name: w.name || "", output: w.output || "",
-        activeWindowId: w.active_window_id,
-        isActive: !!w.is_active, isFocused: !!w.is_focused, isUrgent: !!w.is_urgent
-      }));
-      list.sort((a, b) => {
-        const outputOrder = a.output.localeCompare(b.output);
-        return outputOrder !== 0 ? outputOrder : a.idx - b.idx;
-      });
-      workspaces = list;
-    } else if (ev.WorkspaceActivated) {
-      const a = ev.WorkspaceActivated;
-      const target = workspaces.find(w => w.id === a.id);
-      workspaces = workspaces.map(w => Object.assign({}, w, {
-        isActive: target && w.output === target.output ? w.id === a.id : w.isActive,
-        isFocused: a.focused ? w.id === a.id : w.isFocused
-      }));
-      if (a.focused && target && !target.isFocused && !dragOrigin && !overviewOpen
-          && !Object.values(_windows).some(w => w.workspaceId === a.id)) {
-        _workspaceLauncherOpen = true;
-        Quickshell.execDetached(["vicinae", "open"]);
-      }
-    } else if (ev.WorkspaceActiveWindowChanged) {
-      const a = ev.WorkspaceActiveWindowChanged;
-      workspaces = workspaces.map(w => w.id === a.workspace_id
-          ? Object.assign({}, w, { activeWindowId: a.active_window_id }) : w);
-    } else if (ev.WindowsChanged) {
-      const wins = {};
-      for (const w of ev.WindowsChanged.windows)
-        wins[w.id] = _mapWindow(w);
-      _windows = wins;
-    } else if (ev.WindowOpenedOrChanged) {
-      const w = _mapWindow(ev.WindowOpenedOrChanged.window);
-      const wins = Object.assign({}, _windows);
-      if (w.isFocused)
-        for (const id in wins) wins[id] = Object.assign({}, wins[id], { isFocused: false });
-      wins[w.id] = w;
-      _windows = wins;
-    } else if (ev.WindowClosed) {
-      const wins = Object.assign({}, _windows);
-      delete _agents[wins[ev.WindowClosed.id]?.pid];
-      delete wins[ev.WindowClosed.id];
-      _windows = wins;
-    } else if (ev.WindowFocusChanged) {
-      const focused = ev.WindowFocusChanged.id;
-      const wins = {};
-      for (const id in _windows)
-        wins[id] = Object.assign({}, _windows[id], { isFocused: _windows[id].id === focused });
-      _windows = wins;
-    } else if (ev.WindowLayoutsChanged) {
-      const wins = Object.assign({}, _windows);
-      for (const ch of ev.WindowLayoutsChanged.changes) {
-        const id = Array.isArray(ch) ? ch[0] : ch.id;
-        const layout = Array.isArray(ch) ? ch[1] : ch.layout;
-        if (wins[id]) wins[id].layout = layout;
-      }
-      _windows = wins;
-    } else {
-      return;
-    }
-    const focusedWorkspace = workspaces.find(w => w.isFocused);
-    if (_workspaceLauncherOpen && (overviewOpen || (focusedWorkspace
-        && Object.values(_windows).some(w => w.workspaceId === focusedWorkspace.id)))) {
-      _workspaceLauncherOpen = false;
-      Quickshell.execDetached(["vicinae", "close"]);
-    }
-    _recompute();
-  }
-
-  function _mapWindow(w) {
-    return {
-      id: w.id, pid: w.pid, workspaceId: w.workspace_id, isFocused: !!w.is_focused,
-      isFloating: w.is_floating, layout: w.layout, appId: w.app_id || ""
-    };
   }
 
   property var _agents: ({})

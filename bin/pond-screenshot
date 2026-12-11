@@ -1,0 +1,17 @@
+#!/bin/sh
+# Screenshot for Pond on Hyprland: region (default) or the focused output.
+# Saves to ~/Pictures/Screenshots, copies it, then shows Pond's preview.
+set -e
+dir="$(xdg-user-dir PICTURES 2>/dev/null || echo "$HOME/Pictures")/Screenshots"
+mkdir -p "$dir"
+file="$dir/Screenshot $(date '+%Y-%m-%d %H-%M-%S').png"
+case "${1:-region}" in
+    output)
+        output=$(hyprctl -j monitors | python3 -c 'import json,sys; print(next(m["name"] for m in json.load(sys.stdin) if m["focused"]))')
+        grim -o "$output" "$file" ;;
+    *)
+        geometry=$(slurp -d) || exit 0
+        grim -g "$geometry" "$file" ;;
+esac
+wl-copy --type image/png < "$file"
+qs -c pond-shell ipc call screenshot captured "$file" >/dev/null 2>&1 || true

@@ -15,9 +15,9 @@ Singleton {
     pending = "";
     Settings.State.close();
     Quickshell.execDetached(["sh", "-c", 'rm -f "$1.after"; echo updating > "$1"; '
-        + 'pm -u; case $? in 0) echo complete ;; 2) echo restart ;; *) echo failed ;; esac > "$1"; '
+        + '"$3" -u; case $? in 0) echo complete ;; 2) echo restart ;; *) echo failed ;; esac > "$1"; '
         + 'action=$(cat "$1.after" 2>/dev/null) && [ -n "$action" ] && python3 "$2" "$action"',
-      "sh", statusFile.path, Quickshell.shellDir + "/settings/session.py"]);
+      "sh", statusFile.path, Quickshell.shellDir + "/settings/session.py", Quickshell.shellDir + "/../bin/pond-pm"]);
   }
 
   function after(action) {
@@ -35,7 +35,7 @@ Singleton {
 
   Process {
     id: check
-    command: ["pm", "-a"]
+    command: [Quickshell.shellDir + "/../bin/pond-pm", "-a"]
     stdout: StdioCollector { id: output }
     onExited: exitCode => {
       if (exitCode === 0 && (root.status === "" || root.status === "available"))

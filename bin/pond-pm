@@ -1,0 +1,18 @@
+#!/bin/sh
+# Stand-in for Pond OS's "pm" on Arch/CachyOS.
+#   -a  print "true" if package updates are available
+#   -u  run the update in a terminal; exit 0 on success
+case "$1" in
+    -a)
+        if command -v checkupdates >/dev/null && [ -n "$(checkupdates 2>/dev/null)" ]; then
+            echo true
+        else
+            echo false
+        fi ;;
+    -u)
+        status="${XDG_RUNTIME_DIR:-/tmp}/pond-pm-status"
+        rm -f "$status"
+        kitty --title "System update" sh -c 'sudo pacman -Syu; echo $? > "$1"; echo; printf "Fertig. Enter zum Schliessen."; read _' sh "$status"
+        [ "$(cat "$status" 2>/dev/null)" = 0 ] ;;
+    *) echo "usage: pond-pm -a|-u" >&2; exit 64 ;;
+esac

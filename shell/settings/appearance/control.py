@@ -67,7 +67,9 @@ def brightness_device(output, cached=""):
 
 
 def status(output, cached=""):
-    outputs = json.loads(run("niri", "msg", "-j", "outputs"))
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+    import hypr
+    outputs = hypr.outputs()
     monitor = outputs.get(output)
     result = {"output": output, "connected": bool(monitor and monitor.get("logical")),
               "brightness": None, "brightnessDevice": None, "brightnessError": ""}

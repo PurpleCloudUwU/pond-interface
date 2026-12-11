@@ -1,0 +1,8 @@
+#!/bin/sh
+# Pond's launcher on Hyprland: fuzzel. "pond-launcher close" dismisses it.
+if [ "$1" = close ]; then
+    pkill -x fuzzel
+    exit 0
+fi
+pkill -x fuzzel && exit 0
+exec fuzzel

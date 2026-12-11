@@ -48,7 +48,7 @@ ShellRoot {
 
   Process {
     id: sleepLock
-    command: ["sh", "-c", "python3 \"$0\" lock; for _ in $(seq 40); do qs -p /usr/share/pond-interface/lockscreen ipc call lockscreen isSecure 2>/dev/null | grep -qx true && exit; sleep 0.1; done", Quickshell.shellDir + "/settings/session.py"]
+    command: ["sh", "-c", "python3 \"$0\" lock; for _ in $(seq 40); do qs -p \"$HOME/.local/share/pond-interface/lockscreen\" ipc call lockscreen isSecure 2>/dev/null | grep -qx true && exit; sleep 0.1; done", Quickshell.shellDir + "/settings/session.py"]
     onExited: if (logind.preparingForSleep) logind.sleepInhibited = false
   }
 

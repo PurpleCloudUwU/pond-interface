@@ -13,7 +13,7 @@ def run(action):
     if action not in ('lock', 'suspend'):
         raise ValueError('Unsupported session action')
     method = 'lock' if action == 'lock' else 'lockAndSuspend'
-    installed = Path('/usr/share/pond-interface/lockscreen')
+    installed = Path.home() / '.local/share/pond-interface/lockscreen'
     local = Path(__file__).resolve().parents[2] / 'lockscreen'
     # Reuse an existing installed or source instance before starting one.
     paths = list(dict.fromkeys((installed, local)))

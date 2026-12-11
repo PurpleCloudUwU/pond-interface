@@ -1,0 +1,4 @@
+# Sourced by Pond's scripts: where Pond lives and where its QML modules are.
+POND_ROOT="${POND_ROOT:-$HOME/.local/share/pond-interface}"
+export QML_IMPORT_PATH="$POND_ROOT/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
+export QML2_IMPORT_PATH="$QML_IMPORT_PATH"

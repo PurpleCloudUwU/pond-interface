@@ -1,0 +1,8 @@
+#!/bin/sh
+# Started once by Hyprland (config/pond.lua): clipboard history and the Pond shell.
+. "$(dirname "$(readlink -f "$0")")/pond-env"
+if command -v cliphist >/dev/null; then
+    wl-paste --type text --watch cliphist store &
+    wl-paste --type image --watch cliphist store &
+fi
+exec qs -c pond-shell

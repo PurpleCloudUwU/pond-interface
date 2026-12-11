@@ -13,12 +13,14 @@ Scope {
     id: idle
     enabled: timeout > 0
     timeout: System.Idle.current.display
+    // Hyprland keeps outputs off after input; switch them back on.
+    onIsIdleChanged: if (!isIdle) Quickshell.execDetached(["hyprctl", "eval", "hl.dispatch(hl.dsp.dpms({ action = 'on' }))"])
   }
 
   Timer {
     interval: root.duration
     running: idle.isIdle
-    onTriggered: Quickshell.execDetached(["niri", "msg", "action", "power-off-monitors"])
+    onTriggered: Quickshell.execDetached(["hyprctl", "eval", "hl.dispatch(hl.dsp.dpms({ action = 'off' }))"])
   }
 
   Variants {
