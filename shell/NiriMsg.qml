@@ -18,6 +18,8 @@ Singleton {
   property bool overviewOpen: false
   property var dragOrigin: null
   property bool _workspaceLauncherOpen: false
+  // Set to true to open the launcher when switching to an empty workspace.
+  property bool launcherOnEmptyWorkspace: false
   property int _lastFocusedWorkspace: 0
   property string _lastFocusedOutput: ""
   property var _windows: ({})
@@ -31,6 +33,16 @@ Singleton {
   function _idOf(address) {
     const value = parseInt(String(address || "0x0"), 16);
     return value > 0 ? value : null;
+  }
+  // Hyprland dispatcher target: numbered workspaces by id, named ones (negative id) by name.
+  function _wsSelector(id) {
+    const workspace = workspaces.find(w => w.id === id);
+    return id < 0 && workspace && workspace.hyprName ? "name:" + workspace.hyprName : String(id);
+  }
+  // Workspace drags can't reorder anything on Hyprland: ids are fixed.
+  readonly property bool canReorderWorkspaces: false
+  function _isRealWorkspace(id, name) {
+    return id > 0 || (id < 0 && !!name && !String(name).startsWith("special"));
   }
   function _lua(text) { return "'" + String(text).replace(/\\/g, "\\\\").replace(/'/g, "\\'") + "'"; }
 
@@ -67,7 +79,7 @@ Singleton {
     const calls = [];
     if (workspace && workspace.output && workspace.output !== focusedOutputName)
       calls.push("hl.dsp.focus({ monitor = " + _lua(workspace.output) + " })");
-    calls.push("hl.dsp.focus({ workspace = " + _lua(String(id)) + " })");
+    calls.push("hl.dsp.focus({ workspace = " + _lua(_wsSelector(id)) + " })");
     return calls;
   }
 
@@ -95,7 +107,7 @@ Singleton {
       Qt.callLater(() => done(true));
       return true;
     }
-    return _dispatch(["hl.dsp.window.move({ workspace = " + _lua(String(workspaceId))
+    return _dispatch(["hl.dsp.window.move({ workspace = " + _lua(_wsSelector(workspaceId))
         + ", window = " + _lua("address:" + _address(id)) + ", follow = false })"], done);
   }
 
@@ -120,7 +132,7 @@ Singleton {
     };
     const current = _windows[origin.id];
     if (restore && current && current.workspaceId !== origin.workspaceId)
-      return _dispatch(["hl.dsp.window.move({ workspace = " + _lua(String(origin.workspaceId))
+      return _dispatch(["hl.dsp.window.move({ workspace = " + _lua(_wsSelector(origin.workspaceId))
           + ", window = " + _lua("address:" + _address(origin.id)) + ", follow = false })"], finish);
     Qt.callLater(() => finish(true));
     return true;
@@ -215,7 +227,7 @@ Singleton {
     const wins = {};
     const tiled = {};
     for (const c of state.c || []) {
-      if (!c.mapped || c.hidden || !c.workspace || c.workspace.id <= 0) continue;
+      if (!c.mapped || c.hidden || !c.workspace || !_isRealWorkspace(c.workspace.id, c.workspace.name)) continue;
       const id = _idOf(c.address);
       if (id === null) continue;
       wins[id] = {
@@ -235,31 +247,24 @@ Singleton {
     }
     _windows = wins;
 
+    // Hyprland keeps fixed (often persistent) workspaces: list every real one per
+    // monitor in id order, numbered first and named ones (e.g. "gaming") after.
     const list = [];
     for (const w of state.w || []) {
-      if (w.id <= 0) continue;
+      if (!_isRealWorkspace(w.id, w.name)) continue;
       list.push({
-        id: w.id, name: w.name && w.name !== String(w.id) ? w.name : "", output: w.monitor || "",
+        id: w.id, name: w.id < 0 ? w.name : "", hyprName: w.name || "", output: w.monitor || "",
         activeWindowId: _idOf(w.lastwindow),
         isActive: activeIds.includes(w.id),
         isFocused: !!focusedMonitor && focusedMonitor.activeWorkspace?.id === w.id,
         isUrgent: false
       });
     }
-    // Niri always keeps an empty workspace per output; give each output one to create into.
-    const used = new Set(list.map(w => w.id));
-    let next = 1;
-    for (const m of monitors) {
-      const own = list.filter(w => w.output === m.name);
-      if (own.some(w => !Object.values(wins).some(c => c.workspaceId === w.id))) continue;
-      while (used.has(next)) next++;
-      used.add(next);
-      list.push({ id: next, name: "", output: m.name, activeWindowId: null,
-                  isActive: false, isFocused: false, isUrgent: false, virtual: true });
-    }
     list.sort((a, b) => {
       const outputOrder = a.output.localeCompare(b.output);
-      return outputOrder !== 0 ? outputOrder : (a.virtual === b.virtual ? a.id - b.id : a.virtual ? 1 : -1);
+      if (outputOrder !== 0) return outputOrder;
+      if ((a.id < 0) !== (b.id < 0)) return a.id < 0 ? 1 : -1;
+      return a.id < 0 ? a.name.localeCompare(b.name) : a.id - b.id;
     });
     const counters = {};
     for (const w of list) w.idx = counters[w.output] = (counters[w.output] || 0) + 1;
@@ -272,7 +277,7 @@ Singleton {
     // Only a workspace switch on the same monitor counts: moving the pointer
     // to another monitor also changes the focused workspace in Hyprland.
     const sameOutput = focusedOutputName === _lastFocusedOutput;
-    if (_lastFocusedWorkspace && sameOutput && focusedId !== _lastFocusedWorkspace
+    if (launcherOnEmptyWorkspace && _lastFocusedWorkspace && sameOutput && focusedId !== _lastFocusedWorkspace
         && focused && !occupied && !dragOrigin) {
       _workspaceLauncherOpen = true;
       Quickshell.execDetached([_bin + "pond-launcher", "open"]);
@@ -398,62 +403,26 @@ Singleton {
       windowsByWorkspace[w.workspaceId].push(w);
     }
 
-    // Include every occupied workspace and exactly one creation workspace per
-    // output. An already-selected empty workspace is the creation row; only
-    // append a trailing empty workspace when every selected row is occupied.
+    // Hyprland: every workspace gets a row. The first empty one per output keeps
+    // the always-visible "+" when that output has no windows at all.
     const byOutput = {};
+    const creationRows = {};
     for (const ws of anno) {
       const outputName = ws.output || "";
       if (!byOutput[outputName])
         byOutput[outputName] = [];
       byOutput[outputName].push(ws);
     }
-
-    const included = {};
-    const creationRows = {};
     for (const outputName in byOutput) {
       const outputWorkspaces = byOutput[outputName];
-      let anchorIndex = 0;
-      let selectedEmpty = null;
-      for (const ws of outputWorkspaces) {
-        if (ws.hasWindows || ws.isActive || ws.isFocused)
-          anchorIndex = Math.max(anchorIndex, ws.idx);
-        if (ws.hasWindows || ws.isActive || ws.isFocused)
-          included[ws.id] = true;
-        if (!ws.hasWindows && (ws.isActive || ws.isFocused)
-            && (!selectedEmpty || ws.isFocused))
-          selectedEmpty = ws;
-      }
-
-      let creationWorkspace = selectedEmpty;
-      if (!creationWorkspace) {
-        for (const ws of outputWorkspaces) {
-          if (!ws.hasWindows && ws.idx > anchorIndex
-              && (!creationWorkspace || ws.idx < creationWorkspace.idx))
-            creationWorkspace = ws;
-        }
-      }
-      if (!creationWorkspace) {
-        for (const ws of outputWorkspaces) {
-          if (!ws.hasWindows && !included[ws.id]) {
-            creationWorkspace = ws;
-            break;
-          }
-        }
-      }
-      if (creationWorkspace) {
-        included[creationWorkspace.id] = true;
-        creationRows[creationWorkspace.id] = true;
-      }
+      const empty = outputWorkspaces.find(ws => !ws.hasWindows && (ws.isActive || ws.isFocused))
+          || outputWorkspaces.find(ws => !ws.hasWindows);
+      if (empty) creationRows[empty.id] = true;
     }
 
     const rows = [];
     const rowOrdinals = {};
-    const workspaceNumbers = {};
     for (const ws of anno) {
-      if (!included[ws.id])
-        continue;
-
       const wsWindows = windowsByWorkspace[ws.id] || [];
       const windowRecords = [];
 
@@ -474,24 +443,20 @@ Singleton {
       const outputName = ws.output || "";
       const rowOrdinal = rowOrdinals[outputName] || 0;
       rowOrdinals[outputName] = rowOrdinal + 1;
-      const creationRow = !!creationRows[ws.id];
-      const numberedRow = !creationRow || ws.isActive || ws.isFocused;
-      let workspaceNumber = 0;
-      if (numberedRow) {
-        workspaceNumber = (workspaceNumbers[outputName] || 0) + 1;
-        workspaceNumbers[outputName] = workspaceNumber;
-      }
 
       rows.push({
         workspaceId: ws.id,
         outputName: outputName,
         isActive: !!ws.isActive,
-        isCreationRow: creationRow,
+        isCreationRow: !!creationRows[ws.id],
         outputHasWindows: byOutput[outputName].some(workspace => workspace.hasWindows),
         activeWindowId: ws.activeWindowId ?? -1,
         windowsJson: JSON.stringify(windowRecords),
         sidebarRowOrdinal: rowOrdinal,
-        sidebarWorkspaceNumber: workspaceNumber
+        // Every row is numbered; the label is Hyprland's own id, or the
+        // initial of a named workspace.
+        sidebarWorkspaceNumber: rowOrdinal + 1,
+        sidebarWorkspaceLabel: ws.id > 0 ? String(ws.id) : ws.name.charAt(0).toUpperCase()
       });
     }
 

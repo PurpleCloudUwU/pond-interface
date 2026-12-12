@@ -2,5 +2,10 @@
 POND_ROOT="${POND_ROOT:-$HOME/.local/share/pond-interface}"
 export QML_IMPORT_PATH="$POND_ROOT/qml${QML_IMPORT_PATH:+:$QML_IMPORT_PATH}"
 export QML2_IMPORT_PATH="$QML_IMPORT_PATH"
-# Lock screen UI only on the main monitor; other outputs stay locked but black.
-export POND_LOCK_OUTPUTS="${POND_LOCK_OUTPUTS:-DP-3}"
+# Machine-specific settings (not in the repo), e.g.
+#   POND_LOCK_OUTPUTS=DP-3     lock screen UI only on these outputs (comma list; empty = all)
+#   POND_LAUNCHER_DELAY=10     seconds to wait before starting the Vicinae server
+if [ -r "${XDG_CONFIG_HOME:-$HOME/.config}/pond-interface/env" ]; then
+    . "${XDG_CONFIG_HOME:-$HOME/.config}/pond-interface/env"
+fi
+export POND_LOCK_OUTPUTS="${POND_LOCK_OUTPUTS:-}"

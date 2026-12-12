@@ -2,7 +2,10 @@
 # Started once by Hyprland (config/pond.lua): launcher daemon and the Pond shell.
 . "$(dirname "$(readlink -f "$0")")/pond-env"
 if command -v vicinae >/dev/null; then
-    vicinae server --replace &
+    # Vicinae places the launcher using the monitor sizes it sees at start. If
+    # Hyprland sets up a monitor late (e.g. NVIDIA flip timeouts), set
+    # POND_LAUNCHER_DELAY so the server is (re)started after that.
+    (sleep "${POND_LAUNCHER_DELAY:-0}"; exec vicinae server --replace) &
 elif command -v cliphist >/dev/null; then
     wl-paste --type text --watch cliphist store &
     wl-paste --type image --watch cliphist store &

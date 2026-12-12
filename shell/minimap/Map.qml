@@ -593,8 +593,8 @@ Shell.Card {
                       Behavior on color { ColorAnimation { duration: 120; easing.type: Easing.OutCubic } }
                       Text {
                         anchors.fill: parent
-                        visible: !numberPointer.containsMouse && !workspaceDrag.active
-                        text: expandedWorkspace.workspaceNumber
+                        visible: !(numberPointer.containsMouse && workspaceDrag.enabled) && !workspaceDrag.active
+                        text: expandedWorkspace.model.sidebarWorkspaceLabel || expandedWorkspace.workspaceNumber
                         color: Shell.Theme.colors.workspaceNumberText
                         font.family: Shell.Theme.plexFontFamily
                         font.weight: Font.Medium
@@ -607,7 +607,7 @@ Shell.Card {
                         anchors.centerIn: parent
                         width: 2
                         height: 10
-                        visible: numberPointer.containsMouse || workspaceDrag.active
+                        visible: (numberPointer.containsMouse && workspaceDrag.enabled) || workspaceDrag.active
                         source: "../assets/navigation/drag-handle.svg"
                       }
                     }
@@ -615,13 +615,15 @@ Shell.Card {
                       id: numberPointer
                       anchors.fill: parent
                       hoverEnabled: true
-                      cursorShape: workspaceDrag.active ? Qt.ClosedHandCursor : Qt.OpenHandCursor
+                      cursorShape: workspaceDrag.active ? Qt.ClosedHandCursor
+                          : workspaceDrag.enabled ? Qt.OpenHandCursor : Qt.PointingHandCursor
                       onClicked: root.focusRequested(Number(expandedWorkspace.model.workspaceId))
                     }
                     DragHandler {
                       id: workspaceDrag
                       target: null
-                      enabled: expandedLayer.enabled && (!dragSession.active || active)
+                      enabled: Shell.NiriMsg.canReorderWorkspaces
+                          && expandedLayer.enabled && (!dragSession.active || active)
                       acceptedButtons: Qt.LeftButton
                       dragThreshold: 6
                       xAxis.enabled: false
@@ -758,6 +760,11 @@ Shell.Card {
           readonly property int displayNumber: workspaceNumber > 0
               ? workspaceNumber
               : (Number(collapsedWorkspace.model.sidebarRowOrdinal) || 0) + 1
+          readonly property string displayLabel: {
+            const label = String(collapsedWorkspace.model.sidebarWorkspaceLabel || "");
+            if (label === "") return displayNumber < 10 ? "0" + displayNumber : String(displayNumber);
+            return label.length === 1 && label >= "0" && label <= "9" ? "0" + label : label;
+          }
           readonly property var windowItems: {
             try {
               return JSON.parse(collapsedWorkspace.model.windowsJson || "[]");
@@ -828,9 +835,7 @@ Shell.Card {
             y: (41 - contentHeight) / 2
                 + collapsedNumberMetrics.capitalHeight - baselineOffset
             width: parent.width
-            text: collapsedWorkspace.displayNumber < 10
-                ? "0" + collapsedWorkspace.displayNumber
-                : String(collapsedWorkspace.displayNumber)
+            text: collapsedWorkspace.displayLabel
             color: Shell.Theme.sidebarForeground
             opacity: collapsedWorkspace.active
                 ? 1.0 : 0.5

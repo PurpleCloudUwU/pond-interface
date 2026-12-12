@@ -10,6 +10,7 @@ import "media" as Media
 import "minimap" as Minimap
 import "notifications" as Notifications
 import "installs" as Installs
+import "tray" as Tray
 import Pond.Screenshot as Screenshot
 
 PanelWindow {
@@ -101,7 +102,7 @@ PanelWindow {
   Region {
     id: cardBlur
     regions: [timeCard.blurRegion, workspacesCard.blurRegion, mediaCard.blurRegion,
-      notificationCard.blurRegion, installsCard.blurRegion, controls.blurRegion,
+      notificationCard.blurRegion, installsCard.blurRegion, trayCard.blurRegion, controls.blurRegion,
       wifiPanel.blurRegion, audioPanel.blurRegion, bluetoothPanel.blurRegion]
   }
   // Keep compositor resizes out of the card animation; only the input area shrinks.
@@ -159,9 +160,9 @@ PanelWindow {
       collapseProgress: root.collapseProgress
       maximumHeight: Math.max(64,
           bottomStack.y - Theme.sidebarCardGap - mainStack.y
-          - timeCard.height - mediaCard.height - notificationCard.height - installsCard.height
+          - timeCard.height - mediaCard.height - notificationCard.height - installsCard.height - trayCard.height
           - (keyboardFeedback.visible ? keyboardFeedback.height + Theme.sidebarCardGap : 0)
-          - Theme.sidebarCardGap * (2 + (mediaCard.visible ? 1 : 0) + (installsCard.visible ? 1 : 0)))
+          - Theme.sidebarCardGap * (2 + (mediaCard.visible ? 1 : 0) + (installsCard.visible ? 1 : 0) + (trayCard.visible ? 1 : 0)))
       onFocusRequested: workspaceId => NiriMsg.focusWorkspace(workspaceId)
       onWindowRequested: windowId => NiriMsg.focusWindow(windowId)
       onAddRequested: workspaceId => NiriMsg.openLauncher(workspaceId)
@@ -181,6 +182,12 @@ PanelWindow {
 
     Installs.SidebarCard {
       id: installsCard
+      width: root.cardWidth
+      collapseProgress: root.collapseProgress
+    }
+
+    Tray.SidebarCard {
+      id: trayCard
       width: root.cardWidth
       collapseProgress: root.collapseProgress
     }

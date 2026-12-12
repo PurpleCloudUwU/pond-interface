@@ -1,5 +1,8 @@
 ![Pond Interface](./docs/media/banner.png)
 
+> **Hyprland port:** this fork's `hyprland` branch runs Pond Interface on Hyprland instead of Niri.
+> It is unofficial and not endorsed by Butterfly Interaction, Inc. See [HYPRLAND.md](HYPRLAND.md).
+
 # Pond Interface
 
 The interface for [Pond](https://www.butterfly.so/pond), a Linux operating system by Butterfly Interaction, Inc.
